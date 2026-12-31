@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASYV Connect</title>
+<style>
+:root{color-scheme:light dark;--bg:#e9ebe5;--card:#fff;--ink:#17201b}@media(prefers-color-scheme:dark){:root{--bg:#111312;--card:#252826;--ink:#eee}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:36rem;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+header{background:#14603f;color:#fff;padding:12px;font-weight:700;font-size:1.3rem}nav{display:flex;gap:4px;padding:6px;flex-wrap:wrap}
+.box{background:var(--card);margin:8px 0;padding:12px;overflow-wrap:anywhere}
+input,textarea,select,button{font:inherit;padding:10px;border-radius:10px;border:1px solid #8886}input,textarea,select{width:100%;margin:4px 0}
+button{background:#14603f;color:#fff;margin:2px}
+</style></head><body><header>asyv connect</header><nav id="nav"></nav><p id="msg" role="alert"></p><main id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// 1) Paste your two Supabase values here
+const URL_ = 'https://fmniywyyrhkekxvehyri.supabase.co';
+const KEY = 'sb_publishable_bfBLd8IeDd6ZwUzOloEujA_J0ezhF0S';
+
+const $=i=>document.getElementById(i),v=i=>$(i).value.trim();
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const b=(t,a)=>`<button data-a="${a}">${t}</button>`;
+const say=t=>$('msg').textContent=t||'';
+let db,me,tab='feed',chat=0,timer;
+const mod=()=>['admin','staff','family_mama'].includes(me.role);
+const ok=r=>{if(r.error)throw r.error;return r.data};
+
+async function render(){
+  clearInterval(timer);
+  const {data:{session}}=await db.auth.getSession();
+  if(!session){$('nav').innerHTML='';$('app').innerHTML=`<div class="box"><h2>Log in</h2><input id="le" type="email" placeholder="Email"><input id="lp" type="password" placeholder="Password">${b('Log in','login')}</div>
+  <div class="box"><h2>Create account</h2><input id="code" placeholder="Invite code"><input id="se" type="email" placeholder="Email"><input id="sp" type="password" placeholder="Password (8 or more)">${b('Create account','signup')}</div>`;return}
+  me=ok(await db.from('profiles').select('*').eq('id',session.user.id).single());
+  if(!me.active){$('nav').innerHTML=b('Log out','out');$('app').innerHTML='<p>This account is blocked.</p>';return}
+  $('nav').innerHTML=b('Feed','tab:feed')+b('Messages','tab:chat')+(mod()?b('Reports','tab:reports'):'')+(me.role==='admin'?b('Admin','tab:admin'):'')+b('Log out','out');
+  let h='';
+  if(tab==='feed'){
+    const posts=ok(await db.from('posts').select('id,body,created_at,author_id,author:profiles!posts_author_id_fkey(full_name,role),reactions(user_id),comments(id,body,hidden,author:profiles!comments_author_id_fkey(full_name))').is('house_id',null).is('club_id',null).eq('hidden',false).order('created_at',{ascending:false}).limit(30));
+    h=`<div class="box"><textarea id="txt" placeholder="What’s on your mind, ${esc(me.full_name)}?"></textarea>${b('Post','post')}</div>`+posts.map(p=>`<div class="box"><b>${esc(p.author.full_name)}</b> <small>${esc(p.author.role)} · ${new Date(p.created_at).toLocaleString()}</small><p id="p${p.id}">${esc(p.body)}</p>
+    ${b('💚 '+p.reactions.length,'like:'+p.id)}${b('Report','rp:'+p.id)}${p.author_id===me.id||mod()?b('Delete','del:'+p.id):''}
+    ${p.comments.filter(c=>!c.hidden).map(c=>`<p><b>${esc(c.author.full_name)}:</b> ${esc(c.body)}</p>`).join('')}<input id="c${p.id}" placeholder="Comment">${b('Send','com:'+p.id)}</div>`).join('');
+  }
+  if(tab==='chat'&&!chat){
+    const people=ok(await db.from('profiles').select('id,full_name,role').eq('active',true).neq('id',me.id).order('full_name'));
+    h=people.map(u=>`<div class="box"><b>${esc(u.full_name)}</b> <small>${esc(u.role)}</small><br>${b('Message','dm:'+u.id)}</div>`).join('')||'<div class="box">No other members yet.</div>';
+  }
+  if(tab==='chat'&&chat){
+    h=`${b('‹ Back','tab:chat')}<div class="box" id="list"></div><div class="box"><input id="mt" placeholder="Message">${b('Send','send')}</div>`;
+  }
+  if(tab==='reports'){
+    const r=ok(await db.from('reports').select('*').eq('status','open'));
+    h=r.map(x=>`<div class="box">${esc(x.target_type)}: ${esc(x.reason)}<br>${x.target_type==='post'?b('Hide post','hide:'+x.target_id+':'+x.id):''}${b('Close','done:'+x.id)}</div>`).join('')||'<div class="box">No open reports.</div>';
+  }
+  if(tab==='admin'){
+    const users=ok(await db.from('profiles').select('*').order('full_name'));
+    h=`<div class="box"><h3>Invite someone</h3><input id="in" placeholder="Full name"><input id="ie" type="email" placeholder="Email"><select id="ir">${['student','family_mama','staff','fellow','alumni'].map(r=>`<option>${r}</option>`).join('')}</select>${b('Create invite','invite')}</div>`+users.filter(u=>u.id!==me.id).map(u=>`<div class="box">${esc(u.full_name)} <small>${esc(u.role)}</small><br>${b(u.active?'Block':'Unblock','block:'+u.id)}</div>`).join('');
+  }
+  $('app').innerHTML=h;
+  if(tab==='chat'&&chat){const load=async()=>{const m=ok(await db.from('messages').select('id,body,sender_id').eq('conversation_id',chat).order('id',{ascending:false}).limit(50)).reverse();
+    if($('list'))$('list').innerHTML=m.map(x=>`<p><b>${x.sender_id===me.id?'You':'Them'}:</b> <span id="m${x.id}">${esc(x.body)}</span> ${x.sender_id===me.id?'':b('Report','rm:'+x.id)}</p>`).join('')||'Say hello'};await load();timer=setInterval(load,5000)}
+}
+
+async function act(a,x,y){
+  if(a==='login')ok(await db.auth.signInWithPassword({email:v('le'),password:$('lp').value}));
+  if(a==='signup'){const d=ok(await db.auth.signUp({email:v('se'),password:$('sp').value,options:{data:{invite_code:v('code')}}}));if(!d.session){say('Check your email to confirm, then log in.');return}}
+  if(a==='out'){await db.auth.signOut();tab='feed';chat=0}
+  if(a==='tab'){tab=x;chat=0}
+  if(a==='post'&&v('txt'))ok(await db.from('posts').insert({body:v('txt')}));
+  if(a==='like'){const r=await db.from('reactions').insert({post_id:+x,kind:'agahozo'});if(r.error)ok(await db.from('reactions').delete().match({post_id:+x,user_id:me.id,kind:'agahozo'}))}
+  if(a==='com'&&v('c'+x))ok(await db.from('comments').insert({post_id:+x,body:v('c'+x)}));
+  if(a==='del')ok(await db.from('posts').delete().eq('id',+x));
+  if(a==='rp'||a==='rm'){ok(await db.from('reports').insert({target_type:a==='rp'?'post':'message',target_id:+x,reason:$((a==='rp'?'p':'m')+x).textContent}));say('Reported to staff.');return}
+  if(a==='dm'){chat=ok(await db.rpc('start_chat',{other:x}))}
+  if(a==='send'){if(v('mt'))ok(await db.from('messages').insert({conversation_id:chat,body:v('mt')}))}
+  if(a==='hide'){ok(await db.from('posts').update({hidden:true}).eq('id',+x));ok(await db.from('reports').update({status:'done'}).eq('id',+y))}
+  if(a==='done')ok(await db.from('reports').update({status:'done'}).eq('id',+x));
+  if(a==='invite'){const code=crypto.randomUUID().slice(0,10);ok(await db.from('invites').insert({code,full_name:v('in'),email:v('ie'),role:v('ir')}));say('Invite code for '+v('ie')+': '+code);return}
+  if(a==='block'){const u=ok(await db.from('profiles').select('*').eq('id',x).single());ok(await db.rpc('admin_set_user',{uid:x,new_role:u.role,new_house:u.house_id,is_active:!u.active}))}
+  await render();
+}
+if(URL_.startsWith('PASTE')||KEY.startsWith('PASTE'))say('Add your Supabase URL and key inside index.html.');
+else{db=supabase.createClient(URL_,KEY);
+  document.addEventListener('click',async e=>{const el=e.target.closest('[data-a]');if(!el)return;say();el.disabled=true;
+    try{await act(...el.dataset.a.split(':'))}catch(err){say(err.message)}el.disabled=false});
+  render().catch(err=>say(err.message))}
+</script></body></html>
